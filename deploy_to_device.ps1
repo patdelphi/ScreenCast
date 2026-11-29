@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not $DebPath) {
-    $DebPath = Join-Path $ScriptDir "dist\cp0-screen-cast_0.2.0_arm64.deb"
+    $DebPath = Join-Path $ScriptDir "dist\cp0-screen-cast_0.3.0_arm64.deb"
 }
 
 if (-not (Test-Path -LiteralPath $DebPath)) {

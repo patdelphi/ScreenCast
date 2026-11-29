@@ -594,7 +594,7 @@ class AudioOutputSink:
         volume: int = 100,
         muted: bool = False,
         force_memory: bool = False,
-        max_buffer_ms: int = 180,
+        max_buffer_ms: int = 380,
         consume_realtime: bool = False,
         candidate_override: list[tuple[str, str]] | None = None,
     ) -> None:
@@ -3714,7 +3714,7 @@ class ScreenCastHttpHandler(BaseHTTPRequestHandler):
                     return
                 self.runtime.add_rx_bytes(len(body))
 
-                cenc = (self.headers.get("Content-Encoding") or "").strip().lower()
+                cenc = (self.headers.get("Content-Encoding") or parse_qs(parsed.query).get("enc", [""])[0] or "").strip().lower()
                 if cenc in ("deflate", "zlib"):
                     try:
                         decomp = zlib.decompressobj()
@@ -3768,7 +3768,20 @@ class ScreenCastHttpHandler(BaseHTTPRequestHandler):
                 is_encoded_magic = body.startswith((b"\x89PNG", b"\xff\xd8\xff", b"BM", b"GIF8", b"RIFF"))
                 if len(body) == FRAME_BYTES and not is_encoded_magic:
                     raw_overrides = dict(overrides)
-                    if pre_proc or (query.get("pre_rotated", ["0"])[0] or "0").strip().lower() in ("1", "true", "yes"):
+                    if pre_proc:
+                        cur_cm = str(raw_overrides.get("COLOR_MODE") or self.runtime.get_config().get("COLOR_MODE", "rgb565")).lower()
+                        raw_overrides.update(
+                            {
+                                "ROTATE": 0,
+                                "BRIGHTNESS": 100,
+                                "CONTRAST": 100,
+                                "SATURATION": 100,
+                                "INVERT": False,
+                            }
+                        )
+                        if cur_cm == "gray":
+                            raw_overrides["COLOR_MODE"] = "rgb565"
+                    elif (query.get("pre_rotated", ["0"])[0] or "0").strip().lower() in ("1", "true", "yes"):
                         raw_overrides["ROTATE"] = 0
                     res = self.runtime.push_raw_rgb565(body, fast_stream=fast_flag, overrides=raw_overrides or None)
                     self._send_json(HTTPStatus.OK, res)

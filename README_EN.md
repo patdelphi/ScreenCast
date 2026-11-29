@@ -2,7 +2,7 @@
 
 **[中文](README.md)** | **English**
 
-An all-in-one display evaluation, web control console, and high-speed wireless screen-casting application built for the **M5Stack CardputerZero** (Raspberry Pi CM0 `aarch64`, Debian 13, 1.9-inch ST7789v3 IPS color LCD, native `320 × 170` resolution, little-endian `16-bit RGB565`).
+Wireless screen-casting & mirroring receiver built for the **M5Stack CardputerZero** (Raspberry Pi CM0 `aarch64`, Debian 13, 1.9-inch ST7789v3 IPS color LCD, native `320 × 170` resolution, little-endian `16-bit RGB565`), supporting static images, synchronized local A/V playback, and browser-native PC desktop/window screen sharing with audio (for plain-HTTP LAN access, enable `chrome://flags/#unsafely-treat-insecure-origin-as-secure` for `http://<device-ip>:8787`).
 
 The service runs directly on the CardputerZero and listens on a LAN HTTP port (default `:8787`), providing three core capabilities:
 
@@ -67,14 +67,14 @@ ScreenCast/
 No cross-compiler or Linux packaging toolchain is required on your PC. Build the `arm64` Debian package directly with Python from the project root:
 
 ```powershell
-# 1. Generate icons and .deb package (outputs to dist/cp0-screen-cast_0.2.0_arm64.deb)
+# 1. Generate icons and .deb package (outputs to dist/cp0-screen-cast_0.3.0_arm64.deb)
 python "build_deb.py"
 
 # 2. Upload and install over SSH (replace "cardputer" with your SSH alias or pi@<device-ip>)
 powershell -ExecutionPolicy Bypass -File "deploy_to_device.ps1" -Target "cardputer"
 ```
 
-You can also upload manually via `scp` and run `sudo dpkg -i /tmp/cp0-screen-cast_0.2.0_arm64.deb` on the device. Installation registers `/usr/share/APPLaunch/applications/cp0-screen-cast.desktop`, which `APPLaunch` picks up automatically via `inotify` without rebooting.
+You can also upload manually via `scp` and run `sudo dpkg -i /tmp/cp0-screen-cast_0.3.0_arm64.deb` on the device. Installation registers `/usr/share/APPLaunch/applications/cp0-screen-cast.desktop`, which `APPLaunch` picks up automatically via `inotify` without rebooting.
 
 ### 3.2 Launching from `APPLaunch` & Physical Keypad Controls
 
@@ -116,8 +116,9 @@ Open `http://<device-ip>:8787` to access the 50/50 dual-column Web Console:
 
 - **Left Column**:
   - **Live Screen Mirror**: Reconstructed from exact `RGB565` framebuffer bytes, with a `Pixel Sharp / Smooth` view toggle.
-  - **Quick Image Push**: Select a file, drag-and-drop onto the dashed zone, or press **`Ctrl+V` anywhere on the page** to paste a clipboard screenshot directly to the device screen.
-  - **Local Video & Audio Cast**: Pick or drag-drop any `.mp4 / .webm / .mov / .mp3 / .wav` file in your PC or mobile browser to decode locally and stream synchronized `320×170 RGB565` frames + `24kHz PCM` audio to the device speaker/headphones, complete with play/pause, seek bar, loop, and local audio monitor controls.
+  - **Media Cast Hub**:
+    - **`IMG` Static Image Push**: Select a file, drag-and-drop onto the dashed zone, or press **`Ctrl+V` anywhere on the page** to paste a clipboard screenshot directly to the device screen.
+    - **`A/V` Local Media & Screen Share**: Pick or drag-drop `.mp4 / .webm / .mov / .mp3 / .wav` files, or click **`🖥 Share Screen`** to mirror your PC desktop, app window, or browser tab (with optional system audio). Frames are packed in the browser as little-endian `RGB565`, compressed via `CompressionStream('deflate')`, and skipped automatically when unchanged. *(For plain-HTTP LAN URLs, add `http://<device-ip>:8787` once under `chrome://flags/#unsafely-treat-insecure-origin-as-secure`.)*
   - **10 Built-in Test Patterns**: Launcher UI, SysMon dashboard, SSH terminal logs, SDR spectrum & waterfall, AI chat reader, sunset landscape photo, 3D shaded neon spheres, SMPTE color bars & gray steps, R/G/B/Gray gradient banding chart, and 1px bezel frame + `10–18px` font chart.
   - **Hardware & Stream Telemetry**: Current mode, received/blitted frame counts, live FPS & active FPS cap, framebuffer backend, endpoint IP, Wi-Fi strength, battery status, CPU temperature, and RAM usage.
 - **Right Column**: Every tuning control previews live on the device within `120 ms` in memory (avoiding SD card wear) and writes to disk (`~/.config/cp0-screen-cast/cp0-screen-cast.conf` on device) when clicking **`Save Settings to .env`**.

@@ -250,6 +250,7 @@ class TestHttpServerEndToEnd(unittest.TestCase):
         self.assertIn(b'class="panel cast-hub-card"', html)
         self.assertIn(b'id="image-file-name"', html)
         self.assertIn(b'id="media-file-name"', html)
+        self.assertIn(b'id="btn-screen-share"', html)
         self.assertIn(b'class="hub-divider"', html)
 
         css_status, css_type, css_bytes = self._req("/app.css")
@@ -262,6 +263,37 @@ class TestHttpServerEndToEnd(unittest.TestCase):
         self.assertEqual(js_status, 200)
         self.assertIn("javascript", js_type)
         self.assertIn(b"renderFilenameKeepExt", js_bytes)
+        self.assertIn(b"startScreenShare", js_bytes)
+
+        # 验证 /push?enc=deflate&pre_processed=1&fast=1 压缩 RGB565 直推接口（开启 INVERT 与 ROTATE=90 时不重复叠加二次变换）
+        self._req(
+            "/api/config",
+            method="POST",
+            body=json.dumps({**self.runtime.get_config(), "INVERT": True, "ROTATE": 90, "save": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        raw_565 = b"\x00\xf8" * (app_mod.SCREEN_WIDTH * app_mod.SCREEN_HEIGHT)
+        z_status, _, z_raw = self._req(
+            "/push?enc=deflate&pre_processed=1&fast=1",
+            method="POST",
+            body=zlib.compress(raw_565),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(z_status, 200)
+        z_res = json.loads(z_raw.decode("utf-8"))
+        self.assertEqual(z_res["frame_bytes"], 108800)
+        self.assertEqual(z_res["mode"], "casting")
+        self.assertEqual(self.fb.last_bytes, raw_565)
+
+        # 验证默认音频缓冲队列连续写入 4 包 4096 字节 (2048 采样/包) 不发生溢出丢包
+        test_sink = app_mod.AudioOutputSink(force_memory=True, consume_realtime=False)
+        try:
+            pkt_4096 = b"\x20\x00" * 2048
+            for _ in range(4):
+                test_sink.write_pcm(pkt_4096, sample_rate=24000, channels=1)
+            self.assertEqual(test_sink.get_stats()["dropped_bytes"], 0)
+        finally:
+            test_sink.close()
 
         status, _, patterns_raw = self._req("/api/patterns?lang=en")
         self.assertEqual(status, 200)

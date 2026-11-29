@@ -2,7 +2,7 @@
 
 **中文** | **[English](README_EN.md)**
 
-面向 M5Stack CardputerZero（Raspberry Pi CM0 `aarch64`，Debian 13，1.9 英寸 ST7789v3 IPS 彩屏，物理分辨率 `320 × 170`，小端序 `16-bit RGB565`）开发的设备端画面评估、远程控台与高速无线投屏应用。
+面向 M5Stack CardputerZero（Raspberry Pi CM0 `aarch64`，Debian 13，1.9 英寸 ST7789v3 IPS 彩屏，物理分辨率 `320 × 170`，小端序 `16-bit RGB565`）开发的无线投屏/同屏镜像接收应用，支持静态图片、本地音视频同步投播与网页直接共享电脑桌面/应用窗口（音频同传；局域网 HTTP 访问使用网页屏幕共享时，需在浏览器开启 `chrome://flags/#unsafely-treat-insecure-origin-as-secure` 白名单开关）。
 
 应用直接运行在 CardputerZero 设备上，启动后监听局域网 HTTP 端口（默认 `:8787`），提供三项核心能力：
 
@@ -67,14 +67,14 @@ ScreenCast/
 在项目根目录下无需安装交叉编译链或 Linux 打包工具，直接用 Python 生成标准 `arm64` Debian 包：
 
 ```powershell
-# 1. 生成图标与安装包（输出至 dist/cp0-screen-cast_0.2.0_arm64.deb）
+# 1. 生成图标与安装包（输出至 dist/cp0-screen-cast_0.3.0_arm64.deb）
 python "build_deb.py"
 
 # 2. 通过 SSH 上传并安装到设备（假设 SSH 别名或主机为 cardputer / pi@192.168.31.251）
 powershell -ExecutionPolicy Bypass -File "deploy_to_device.ps1" -Target "cardputer"
 ```
 
-也可以手动通过 `scp` 上传后在设备上执行 `sudo dpkg -i /tmp/cp0-screen-cast_0.2.0_arm64.deb`。安装包会自动将应用注册到 `/usr/share/APPLaunch/applications/cp0-screen-cast.desktop`，`APPLaunch` 桌面通过 `inotify` 实时识别，无需重启机器。
+也可以手动通过 `scp` 上传后在设备上执行 `sudo dpkg -i /tmp/cp0-screen-cast_0.3.0_arm64.deb`。安装包会自动将应用注册到 `/usr/share/APPLaunch/applications/cp0-screen-cast.desktop`，`APPLaunch` 桌面通过 `inotify` 实时识别，无需重启机器。
 
 ### 3.2 设备端启动与物理按键操作
 
@@ -116,8 +116,9 @@ python "cp0_cast_app.py" --host 127.0.0.1 --port 8787
 
 - **左栏**：
   - **设备屏幕实时预览**：按设备真实 `RGB565` 显存字节还原画面，支持切换“像素锐利 / 平滑缩放”。
-  - **快速推图区**：支持点击选择图片、拖拽图片文件到虚线框，或在页面任意位置直接按 **`Ctrl+V` 粘贴截图**即刻推送上屏。
-  - **本地音视频文件投播区**：支持直接点选或拖入 `.mp4 / .webm / .mov / .mp3 / .wav` 文件，由手机或电脑浏览器本地解码，自动抽帧转 `RGB565` 推屏并提取 `24kHz PCM` 音频同步发往设备扬声器/耳机播放，带播放/暂停、进度条拖动、循环与本机监听开关。
+  - **媒体投送工作台**：
+    - **`IMG` 静态图片上屏**：支持点击选择图片、拖拽图片文件到虚线框，或在页面任意位置按 **`Ctrl+V` 粘贴截图**即刻推送上屏。
+    - **`A/V` 本地音视频同步投播 & 桌面屏幕共享**：支持点选或拖入 `.mp4 / .webm / .mov / .mp3 / .wav` 文件本地解码投播；点击 **「🖥 共享屏幕」** 可直接投射电脑整个屏幕、单个窗口或标签页（含可选系统音频），前端自动打包小端 `RGB565` 经 `deflate` 无损压缩直推并自动跳过静止帧（局域网明文 HTTP 下首次使用屏幕共享时，在 Chrome/Edge 打开 `chrome://flags/#unsafely-treat-insecure-origin-as-secure` 添加 `http://<设备IP>:8787` 即可）。
   - **10 类内置评估样张库**：涵盖启动器列表、系统监控看板、SSH 终端日志、SDR 频谱瀑布图、AI 对话气泡阅读、日落山湖照片、3D 霓虹高光球体、8 色灰阶标定卡、四通道色带对比卡、1px 边框与字号对照卡。
   - **硬件与推流遥测**：显示当前模式、收图/刷屏帧数、实时 FPS 与限帧状态、显存节点、IP、Wi-Fi 信号、电池电量、CPU 温度与内存占用。
 - **右栏**：所有画质、旋转、缩放及帧率参数改动后在 `120 ms` 内自动预览上屏（内存生效，避免频繁擦写 SD 卡），点击 **`保存当前参数到 .env`** 后持久化写入配置文件（设备端默认位于 `~/.config/cp0-screen-cast/cp0-screen-cast.conf`）。

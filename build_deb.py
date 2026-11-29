@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 PACKAGE_NAME = "cp0-screen-cast"
-PACKAGE_VERSION = "0.2.0"
+PACKAGE_VERSION = "0.3.0"
 PACKAGE_ARCH = "arm64"
 ICON_BASENAME = "cp0-screen-cast"
 FIXED_MTIME = 1764060000

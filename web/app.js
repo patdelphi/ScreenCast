@@ -43,6 +43,12 @@
       btn_media_play: '▶ 播放投屏',
       btn_media_pause: '⏸ 暂停投播',
       btn_media_stop: '⏹ 停止',
+      btn_screen_share: '🖥 共享屏幕',
+      btn_screen_stop: '⏹ 停止共享',
+      screen_sharing: '桌面 / 窗口实时共享中',
+      msg_screen_insecure: () => `浏览器要求 HTTPS 或 localhost 才能共享屏幕；请在浏览器打开 chrome://flags/#unsafely-treat-insecure-origin-as-secure 并添加 ${window.location.origin}`,
+      msg_screen_unsupported: '当前浏览器不支持屏幕共享 (getDisplayMedia)。',
+      msg_screen_err: (m) => `屏幕共享失败：${m}`,
       lbl_media_seek: '媒体播放进度',
       lbl_media_loop: '循环播放',
       lbl_local_audio: '浏览器同时发声',
@@ -192,6 +198,12 @@
       btn_media_play: '▶ Play & Cast',
       btn_media_pause: '⏸ Pause Cast',
       btn_media_stop: '⏹ Stop',
+      btn_screen_share: '🖥 Share Screen',
+      btn_screen_stop: '⏹ Stop Share',
+      screen_sharing: 'Live screen / window sharing',
+      msg_screen_insecure: () => `Screen sharing requires HTTPS or localhost. Add ${window.location.origin} in chrome://flags/#unsafely-treat-insecure-origin-as-secure`,
+      msg_screen_unsupported: 'Screen sharing (getDisplayMedia) is not supported in this browser.',
+      msg_screen_err: (m) => `Screen share failed: ${m}`,
       lbl_media_seek: 'Playback position',
       lbl_media_loop: 'Loop',
       lbl_local_audio: 'Play in Browser Too',
@@ -331,6 +343,7 @@
   const mediaFileNameEl = document.getElementById('media-file-name');
   const mediaToggleBtn = document.getElementById('btn-media-toggle');
   const mediaStopBtn = document.getElementById('btn-media-stop');
+  const screenShareBtn = document.getElementById('btn-screen-share');
   const mediaSeek = document.getElementById('media-seek');
   const mediaTimeEl = document.getElementById('media-time');
   const mediaStateTag = document.getElementById('media-state-tag');
@@ -739,6 +752,13 @@
     const showingTok = tokenInput.type === 'text';
     toggleTokenBtn.textContent = showingTok ? t('btn_hide') : t('btn_show');
     togglePauseBtn.textContent = currentPaused ? t('btn_resume') : t('btn_pause');
+    if (screenShareBtn) {
+      screenShareBtn.textContent = screenShareStream ? t('btn_screen_stop') : t('btn_screen_share');
+    }
+    if (screenShareStream) {
+      currentMediaName = t('screen_sharing');
+      renderFilenameKeepExt(mediaFileNameEl, currentMediaName, 'vid_no_file');
+    }
     syncMediaStatusText();
 
     if (patternCatalog.length) {
@@ -949,6 +969,10 @@
    * 网页本地音视频解码与同步推流引擎（<video> + <canvas> RGB565 + Web Audio PCM）
    * ----------------------------------------------------------------------- */
   let mediaObjectUrl = '';
+  let screenShareStream = null;
+  let screenAudioNode = null;
+  let screenScriptNode = null;
+  let screenSilentGain = null;
   let currentMediaName = '';
   let mediaCastingActive = false;
   let mediaFrameTimer = null;
@@ -963,7 +987,8 @@
   let pcmBatchSamples = 0;
   let audioApplyTimer = null;
   const TARGET_AUDIO_RATE = 24000;
-  const MAX_VIDEO_INFLIGHT = 3;
+  const PCM_BATCH_TARGET_SAMPLES = 2048;
+  const MAX_VIDEO_INFLIGHT = 1;
 
   const fmtMediaSec = (sec) => {
     if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -1007,6 +1032,13 @@
 
   const flushPcmBatch = () => {
     if (!pcmBatchSamples) return;
+    if (audioPushInFlight >= 4) {
+      if (pcmBatchSamples > PCM_BATCH_TARGET_SAMPLES * 4) {
+        pcmBatchChunks = [];
+        pcmBatchSamples = 0;
+      }
+      return;
+    }
     const merged = new Int16Array(pcmBatchSamples);
     let offset = 0;
     for (const part of pcmBatchChunks) {
@@ -1015,7 +1047,6 @@
     }
     pcmBatchChunks = [];
     pcmBatchSamples = 0;
-    if (audioPushInFlight >= 2) return;
     audioPushInFlight += 1;
     fetch(`/audio?rate=${TARGET_AUDIO_RATE}&channels=1`, {
       method: 'POST',
@@ -1028,13 +1059,40 @@
       });
   };
 
+  /* 将浏览器任意采样率浮点立体声/单声道缓冲均值抗混叠下采样为 24kHz 16-bit 单声道 PCM，满 2048 采样 (4096B) 即刻发包 */
+  const collectAndFlushAudioBuffer = (inBuf, inRate) => {
+    const chCount = inBuf.numberOfChannels;
+    if (!chCount) return;
+    const ch0 = inBuf.getChannelData(0);
+    const ch1 = chCount > 1 ? inBuf.getChannelData(1) : null;
+    const step = (inRate || 48000) / TARGET_AUDIO_RATE;
+    const outLen = Math.max(1, Math.floor(ch0.length / step));
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i += 1) {
+      const start = Math.min(ch0.length - 1, Math.floor(i * step));
+      const next = Math.min(ch0.length - 1, Math.floor((i + 1) * step) - 1);
+      let s0 = ch1 ? (ch0[start] + ch1[start]) * 0.5 : ch0[start];
+      if (next > start) {
+        const s1 = ch1 ? (ch0[next] + ch1[next]) * 0.5 : ch0[next];
+        s0 = (s0 + s1) * 0.5;
+      }
+      const clamped = Math.max(-1, Math.min(1, s0));
+      pcm[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+    }
+    pcmBatchChunks.push(pcm);
+    pcmBatchSamples += pcm.length;
+    if (pcmBatchSamples >= PCM_BATCH_TARGET_SAMPLES) {
+      flushPcmBatch();
+    }
+  };
+
   const ensureWebAudioGraph = () => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     if (!audioCtx) {
       audioCtx = new Ctx();
       const srcNode = audioCtx.createMediaElementSource(castVideo);
-      const scriptNode = audioCtx.createScriptProcessor(4096, 2, 1);
+      const scriptNode = audioCtx.createScriptProcessor(2048, 2, 1);
       const silentGain = audioCtx.createGain();
       silentGain.gain.value = 0;
       monitorGainNode = audioCtx.createGain();
@@ -1047,27 +1105,8 @@
       monitorGainNode.connect(audioCtx.destination);
 
       scriptNode.onaudioprocess = (ev) => {
-        if (!mediaCastingActive || castVideo.paused || castVideo.ended) return;
-        const inBuf = ev.inputBuffer;
-        const chCount = inBuf.numberOfChannels;
-        if (!chCount) return;
-        const ch0 = inBuf.getChannelData(0);
-        const ch1 = chCount > 1 ? inBuf.getChannelData(1) : null;
-        const inRate = audioCtx.sampleRate || 48000;
-        const step = inRate / TARGET_AUDIO_RATE;
-        const outLen = Math.max(1, Math.floor(ch0.length / step));
-        const pcm = new Int16Array(outLen);
-        for (let i = 0; i < outLen; i += 1) {
-          const idx = Math.min(ch0.length - 1, Math.floor(i * step));
-          const mono = ch1 ? (ch0[idx] + ch1[idx]) * 0.5 : ch0[idx];
-          const clamped = Math.max(-1, Math.min(1, mono));
-          pcm[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
-        }
-        pcmBatchChunks.push(pcm);
-        pcmBatchSamples += pcm.length;
-        if (pcmBatchSamples >= 1920) {
-          flushPcmBatch();
-        }
+        if (!mediaCastingActive || screenShareStream || castVideo.paused || castVideo.ended) return;
+        collectAndFlushAudioBuffer(ev.inputBuffer, audioCtx.sampleRate || 48000);
       };
     }
     if (audioCtx.state === 'suspended') {
@@ -1097,8 +1136,39 @@
 
   const encodeCanvasJpegBlob = () =>
     new Promise((resolve) => {
-      castCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.76);
+      castCanvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.62);
     });
+
+  const supportsDeflateStream = typeof CompressionStream !== 'undefined';
+  const rgb565Buf = new Uint16Array(320 * 170);
+  const prevRgb565Buf = new Uint16Array(320 * 170);
+  let hasPrevRgb565 = false;
+  let skippedStaticFrames = 0;
+
+  const resetPrevFrameCache = () => {
+    hasPrevRgb565 = false;
+    skippedStaticFrames = 0;
+  };
+
+  const encodeCanvasRgb565Zlib = async () => {
+    const rgba = castCtx.getImageData(0, 0, 320, 170).data;
+    let changed = !hasPrevRgb565 || skippedStaticFrames >= 30;
+    for (let i = 0, p = 0; i < rgb565Buf.length; i += 1, p += 4) {
+      const px = ((rgba[p] & 0xf8) << 8) | ((rgba[p + 1] & 0xfc) << 3) | (rgba[p + 2] >> 3);
+      rgb565Buf[i] = px;
+      if (!changed && prevRgb565Buf[i] !== px) changed = true;
+    }
+    if (!changed) {
+      skippedStaticFrames += 1;
+      return 'SKIP';
+    }
+    prevRgb565Buf.set(rgb565Buf);
+    hasPrevRgb565 = true;
+    skippedStaticFrames = 0;
+    const cs = new CompressionStream('deflate');
+    const stream = new Blob([new Uint8Array(rgb565Buf.buffer)]).stream().pipeThrough(cs);
+    return new Response(stream).arrayBuffer();
+  };
 
   const captureAndPushVideoFrame = async () => {
     if (
@@ -1153,21 +1223,40 @@
     castCtx.restore();
 
     videoEncodeBusy = true;
-    const jpegBlob = await encodeCanvasJpegBlob();
-    videoEncodeBusy = false;
-    if (!jpegBlob || !mediaCastingActive) return;
+    let payloadBody = null;
+    let contentType = 'image/jpeg';
+    let pushUrl = '/push?pre_processed=1&fast=1';
+    try {
+      if (supportsDeflateStream) {
+        try {
+          payloadBody = await encodeCanvasRgb565Zlib();
+          contentType = 'application/octet-stream';
+          pushUrl = '/push?enc=deflate&pre_processed=1&fast=1';
+        } catch {
+          payloadBody = null;
+        }
+      }
+      if (!payloadBody) {
+        payloadBody = await encodeCanvasJpegBlob();
+        contentType = 'image/jpeg';
+        pushUrl = '/push?pre_processed=1&fast=1';
+      }
+    } finally {
+      videoEncodeBusy = false;
+    }
+    if (payloadBody === 'SKIP' || !payloadBody || !mediaCastingActive) return;
 
     clientFrameSeq += 1;
     const seq = clientFrameSeq;
     videoInFlightCount += 1;
-    fetch('/push?pre_processed=1&fast=1', {
+    fetch(pushUrl, {
       method: 'POST',
       headers: getHeadersWithToken({
-        'Content-Type': 'image/jpeg',
+        'Content-Type': contentType,
         'X-Stream-Session': streamSessionId,
         'X-Frame-Seq': String(seq),
       }),
-      body: jpegBlob,
+      body: payloadBody,
     })
       .catch(() => {})
       .finally(() => {
@@ -1179,7 +1268,6 @@
     clearInterval(mediaFrameTimer);
     mediaFrameTimer = null;
     if (!mediaCastingActive) return;
-    if (castVideo.readyState >= 1 && !castVideo.videoWidth) return;
     const cap = Number(targetFpsInput.value) || 0;
     const fps = cap > 0 ? Math.min(60, Math.max(5, cap)) : 24;
     mediaFrameTimer = setInterval(() => {
@@ -1221,13 +1309,59 @@
     syncMediaStatusText();
   };
 
+  const stopScreenShareStream = () => {
+    if (screenScriptNode) {
+      screenScriptNode.onaudioprocess = null;
+      try {
+        screenScriptNode.disconnect();
+      } catch {
+        /* 忽略已断开节点 */
+      }
+      screenScriptNode = null;
+    }
+    if (screenSilentGain) {
+      try {
+        screenSilentGain.disconnect();
+      } catch {
+        /* 忽略已断开节点 */
+      }
+      screenSilentGain = null;
+    }
+    if (screenAudioNode) {
+      try {
+        screenAudioNode.disconnect();
+      } catch {
+        /* 忽略已断开节点 */
+      }
+      screenAudioNode = null;
+    }
+    if (screenShareStream) {
+      screenShareStream.getTracks().forEach((tr) => tr.stop());
+      screenShareStream = null;
+      castVideo.srcObject = null;
+    }
+    if (screenShareBtn) {
+      screenShareBtn.textContent = t('btn_screen_share');
+    }
+  };
+
   const stopMediaCast = (notify = false) => {
+    const wasScreenSharing = Boolean(screenShareStream);
     mediaCastingActive = false;
+    resetPrevFrameCache();
+    stopScreenShareStream();
     castVideo.pause();
     try {
       castVideo.currentTime = 0;
     } catch {
       /* 未就绪时忽略 */
+    }
+    if (wasScreenSharing) {
+      currentMediaName = '';
+      renderFilenameKeepExt(mediaFileNameEl, '', 'vid_no_file');
+      mediaStopBtn.disabled = true;
+      mediaToggleBtn.disabled = true;
+      mediaSeek.disabled = true;
     }
     clearInterval(mediaFrameTimer);
     mediaFrameTimer = null;
@@ -1237,9 +1371,84 @@
     if (notify) showStatus(t('msg_media_stopped'));
   };
 
+  const startScreenShare = async () => {
+    if (screenShareStream) {
+      stopMediaCast(true);
+      return;
+    }
+    if (!window.isSecureContext) {
+      showStatus(t('msg_screen_insecure')(), true);
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      showStatus(t('msg_screen_unsupported'), true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 24, max: 30 } },
+        audio: true,
+      });
+      stopMediaCast(false);
+      if (mediaObjectUrl) {
+        URL.revokeObjectURL(mediaObjectUrl);
+        mediaObjectUrl = '';
+      }
+      castVideo.removeAttribute('src');
+      resetPrevFrameCache();
+      screenShareStream = stream;
+      streamSessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      clientFrameSeq = 0;
+      currentMediaName = t('screen_sharing');
+      renderFilenameKeepExt(mediaFileNameEl, currentMediaName, 'vid_no_file');
+      castVideo.srcObject = stream;
+      castVideo.muted = true;
+      mediaCastingActive = true;
+      mediaStopBtn.disabled = false;
+      mediaToggleBtn.disabled = true;
+      mediaSeek.disabled = true;
+      if (screenShareBtn) {
+        screenShareBtn.textContent = t('btn_screen_stop');
+      }
+      if (stream.getAudioTracks().length > 0) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) {
+          ensureWebAudioGraph();
+          if (audioCtx && audioCtx.destination) {
+            screenAudioNode = audioCtx.createMediaStreamSource(stream);
+            screenScriptNode = audioCtx.createScriptProcessor(2048, 2, 1);
+            screenSilentGain = audioCtx.createGain();
+            screenSilentGain.gain.value = 0;
+            screenAudioNode.connect(screenScriptNode);
+            screenScriptNode.connect(screenSilentGain);
+            screenSilentGain.connect(audioCtx.destination);
+            screenScriptNode.onaudioprocess = (ev) => {
+              if (!mediaCastingActive || !screenShareStream) return;
+              collectAndFlushAudioBuffer(ev.inputBuffer, audioCtx.sampleRate || 48000);
+            };
+          }
+        }
+      }
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.addEventListener('ended', () => stopMediaCast(true));
+      }
+      await castVideo.play();
+      restartMediaFrameLoop();
+      syncMediaStatusText();
+    } catch (err) {
+      stopScreenShareStream();
+      if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
+        showStatus(t('msg_screen_err')(err.message), true);
+      }
+    }
+  };
+
   const loadLocalMedia = async (file, autoPlay = true) => {
     if (!file) return;
     stopMediaCast(false);
+    resetPrevFrameCache();
+    castVideo.muted = false;
     streamSessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     clientFrameSeq = 0;
     if (mediaObjectUrl) URL.revokeObjectURL(mediaObjectUrl);
@@ -1289,6 +1498,7 @@
 
   /* 调整色彩、缩放、滑块或勾选框时 120ms 防抖实时刷新设备屏幕（不频繁写盘磨损 SD 卡） */
   const scheduleLivePreviewApply = () => {
+    resetPrevFrameCache();
     clearTimeout(liveApplyTimer);
     liveApplyTimer = setTimeout(async () => {
       if (!form.checkValidity()) return;
@@ -1489,6 +1699,9 @@
     }
   });
   mediaStopBtn.addEventListener('click', () => stopMediaCast(true));
+  if (screenShareBtn) {
+    screenShareBtn.addEventListener('click', () => void startScreenShare());
+  }
   mediaLoopCheck.addEventListener('change', () => {
     castVideo.loop = mediaLoopCheck.checked;
   });

@@ -117,6 +117,7 @@
                 <span class="fname-placeholder" data-i18n="vid_no_file">未选媒体（浏览器本地解码，音画同步推流）</span>
               </div>
               <div class="transport-btn-group">
+                <button type="button" id="btn-screen-share" class="btn secondary small" data-i18n="btn_screen_share">🖥 共享屏幕</button>
                 <button type="button" id="btn-media-toggle" class="btn primary small" disabled data-i18n="btn_media_play">▶ 播放投屏</button>
                 <button type="button" id="btn-media-stop" class="btn secondary small" disabled data-i18n="btn_media_stop">⏹ 停止</button>
               </div>
@@ -149,7 +150,7 @@
                 </label>
               </div>
             </div>
-            <video id="cast-video" preload="metadata" playsinline hidden></video>
+            <video id="cast-video" class="visually-hidden" preload="metadata" playsinline muted></video>
           </div>
         </section>
 
